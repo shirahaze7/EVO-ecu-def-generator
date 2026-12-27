@@ -147,16 +147,17 @@ def gui():
         log_box.see("end")
         root.update_idletasks()
 
-    def confirm_retry(failed):
+    def confirm_retry(got, failed):
         import threading
         result = {}
         done = threading.Event()
         def ask():
             from tkinter import messagebox
+            reasons = "\n".join(f"・{ecu}: {reason}" for ecu, reason in failed)
             result["yes"] = messagebox.askyesno(
                 "参照データの再取得",
-                f"{len(failed)}件の参照ROMを取得できませんでした"
-                f"（{', '.join(failed)}）。\n\n"
+                f"参照ROMを{got}件取得しましたが、{len(failed)}件を取得できませんでした。\n"
+                f"{reasons}\n\n"
                 "再取得しますか？\n"
                 "参照ROMが多いほど生成の精度が上がりますが、必須ではありません。"
                 "「いいえ」を選ぶと、取得済みの参照データだけで生成を続けます。")
@@ -203,8 +204,10 @@ def main():
     ap.add_argument("--top", type=int, default=5, help="投票に使う参照ROM数")
     args = ap.parse_args()
     if args.rom:
-        def cli_confirm(failed):
-            print(f"{len(failed)}件の参照ROMを取得できませんでした（{', '.join(failed)}）。")
+        def cli_confirm(got, failed):
+            print(f"参照ROMを{got}件取得しましたが、{len(failed)}件を取得できませんでした。")
+            for ecu, reason in failed:
+                print(f"・{ecu}: {reason}")
             print("参照ROMが多いほど生成の精度が上がりますが、必須ではありません。")
             return input("再取得しますか？ [y/N] ").strip().lower() == "y"
         run_generate(args.rom, args.reference, args.out, top_n=args.top,
