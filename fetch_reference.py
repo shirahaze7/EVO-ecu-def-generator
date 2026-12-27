@@ -20,20 +20,19 @@ XML_REPO = "https://raw.githubusercontent.com/ripnet/evo/master/ROM-XMLs/"
 LIBRARY = "https://www.tunedbysaeedali78.com"
 
 
-def _get(url, retries=4):
-    last = None
-    for attempt in range(retries):
-        req = urllib.request.Request(url, headers={"User-Agent": "ecu-def-generator"})
-        try:
-            with urllib.request.urlopen(req, timeout=60) as r:
-                return r.read()
-        except urllib.error.HTTPError as e:
-            last = e
-            if e.code != 429:
-                raise
-            wait = 10 * (attempt + 1)
-            time.sleep(wait)
-    raise last
+LOG = print
+
+
+def _reason(e):
+    if isinstance(e, urllib.error.HTTPError) and e.code == 429:
+        return "ダウンロード先のレート制限（HTTP 429）"
+    return str(e)
+
+
+def _get(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "ecu-def-generator"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.read()
 
 
 def fetch_xmls(log=print):
@@ -89,7 +88,7 @@ def fetch_roms(xml_names, log=print, progress=None):
             html = _get(f"{LIBRARY}/downloads/bins?q={ecu}").decode("utf-8", "replace")
         except Exception as e:
             log(f"{ecu}: 検索失敗 {e}")
-            failed.append(ecu)
+            failed.append((ecu, _reason(e)))
             continue
         hits = re.findall(
             r'href="(/api/library/source-files/[a-f0-9]+)"[^>]*aria-label="Download ([^"]+)"',
@@ -107,11 +106,11 @@ def fetch_roms(xml_names, log=print, progress=None):
             data = _get(LIBRARY + url)
         except Exception as e:
             log(f"{ecu}: ダウンロード失敗 {e}")
-            failed.append(ecu)
+            failed.append((ecu, _reason(e)))
             continue
         if len(data) != 1048576:
             log(f"{ecu}: サイズ不正 ({len(data)}) スキップ")
-            failed.append(ecu)
+            failed.append((ecu, f"サイズ不正 ({len(data)}バイト)"))
             continue
         with open(os.path.join(rom_dir, name), "wb") as fh:
             fh.write(data)
@@ -127,17 +126,19 @@ def fetch_roms(xml_names, log=print, progress=None):
     return got, failed
 
 
-def fetch_all(log=print, ensure_complete=True, progress=None):
+def fetch_all(log=print, progress=None, confirm_retry=None):
+    """参照データを取得する。失敗分があれば confirm_retry(got, failed) に
+    再取得するかどうかを聞き、True の間だけ取り直す。"""
+    global LOG
+    LOG = log
     names = fetch_xmls(log)
     got, failed = fetch_roms(names, log, progress=progress)
-    passes = 0
-    while ensure_complete and failed and passes < 5:
-        passes += 1
-        log(f"未取得{len(failed)}件を再試行します（{passes}回目）…")
-        time.sleep(15)
+    while failed and confirm_retry is not None and confirm_retry(got, failed):
+        log(f"未取得{len(failed)}件を再取得します…")
         got, failed = fetch_roms(names, log, progress=progress)
     if failed:
-        log(f"注意: {len(failed)}件が取得できませんでした: {', '.join(failed)}")
+        log(f"注意: {len(failed)}件が取得できませんでした: "
+            f"{', '.join(ecu for ecu, _ in failed)}")
     return got
 
 
