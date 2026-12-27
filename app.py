@@ -17,7 +17,7 @@ APP_DIR = (os.path.dirname(os.path.abspath(sys.executable))
 DEFAULT_REF = os.path.join(APP_DIR, "reference")
 
 
-def run_generate(rom_path, ref_dir, out_dir, top_n=5, log=print, download_reference=True, progress=None):
+def run_generate(rom_path, ref_dir, out_dir, top_n=5, log=print, download_reference=True, progress=None, confirm_retry=None):
     with open(rom_path, "rb") as fh:
         rom = fh.read()
     ecu_id = core.read_ecu_id(rom)
@@ -28,7 +28,7 @@ def run_generate(rom_path, ref_dir, out_dir, top_n=5, log=print, download_refere
         import fetch_reference
         fetch_reference.REF_DIR = ref_dir
         fetch_reference.fetch_all(
-            log=log, ensure_complete=True,
+            log=log, confirm_retry=confirm_retry,
             progress=(lambda f: progress(f * 0.4, "参照データをダウンロード中"))
             if progress else None)
     pairs = core.scan_reference_dir(ref_dir) if os.path.isdir(ref_dir) else []
@@ -147,6 +147,24 @@ def gui():
         log_box.see("end")
         root.update_idletasks()
 
+    def confirm_retry(failed):
+        import threading
+        result = {}
+        done = threading.Event()
+        def ask():
+            from tkinter import messagebox
+            result["yes"] = messagebox.askyesno(
+                "参照データの再取得",
+                f"{len(failed)}件の参照ROMを取得できませんでした"
+                f"（{', '.join(failed)}）。\n\n"
+                "再取得しますか？\n"
+                "参照ROMが多いほど生成の精度が上がりますが、必須ではありません。"
+                "「いいえ」を選ぶと、取得済みの参照データだけで生成を続けます。")
+            done.set()
+        root.after(0, ask)
+        done.wait()
+        return result.get("yes", False)
+
     def start():
         if not rom_var.get():
             messagebox.showwarning("確認", "対象ROMを選んでください")
@@ -161,7 +179,8 @@ def gui():
                 run_generate(rom_var.get(), ref_var.get(), out_var.get(),
                              top_n=top_var.get(), log=lambda m: root.after(0, log, m),
                              download_reference=dl_var.get(),
-                             progress=lambda f, st: root.after(0, show_progress, f, st))
+                             progress=lambda f, st: root.after(0, show_progress, f, st),
+                             confirm_retry=confirm_retry)
                 root.after(0, show_progress, 1.0, "完了")
                 root.after(0, log, "完了しました。")
             except Exception as e:
@@ -184,7 +203,12 @@ def main():
     ap.add_argument("--top", type=int, default=5, help="投票に使う参照ROM数")
     args = ap.parse_args()
     if args.rom:
-        run_generate(args.rom, args.reference, args.out, top_n=args.top)
+        def cli_confirm(failed):
+            print(f"{len(failed)}件の参照ROMを取得できませんでした（{', '.join(failed)}）。")
+            print("参照ROMが多いほど生成の精度が上がりますが、必須ではありません。")
+            return input("再取得しますか？ [y/N] ").strip().lower() == "y"
+        run_generate(args.rom, args.reference, args.out, top_n=args.top,
+                     confirm_retry=cli_confirm)
     else:
         gui()
 
